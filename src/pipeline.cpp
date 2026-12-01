@@ -23,6 +23,9 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     std::filesystem::path source = request.at("video_path").get<std::string>();
 
     double offset = request.value("offset_seconds", 0.0);
+    // Kameran sitter på sidan. Orkestratorn sparar videon som den är och anger hur bilderna ska vridas (medurs).
+    int rotation = request.value("rotation", 0);
+    if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) throw std::runtime_error("rotation ska vara 0, 90, 180 eller 270");
 
     YAML::Node config = settings.values, tracking = config["tracking"];
 
@@ -44,6 +47,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     cv::VideoCapture video(source.string());
     double fps = video.get(cv::CAP_PROP_FPS);
     int width = int(video.get(cv::CAP_PROP_FRAME_WIDTH)), height = int(video.get(cv::CAP_PROP_FRAME_HEIGHT));
+    if (rotation == 90 || rotation == 270) std::swap(width, height); // bredd och höjd efter vridningen
     if (fps <= 0 || width <= IGNORE_RIGHT_PIXELS || height <= 0) throw std::runtime_error("Kan inte läsa videon.");
     timings.add("video_open", stage_start);
 
@@ -83,6 +87,9 @@ Json process_video(const RunOptions& options, const Settings& settings) {
             auto frame_start = Clock::now();
             bool has_frame = video.read(frame);
             if (!has_frame) { timings.add("video_eof", frame_start); video_finished = true; break; }
+            if (rotation == 90) cv::rotate(frame, frame, cv::ROTATE_90_CLOCKWISE);
+            else if (rotation == 180) cv::rotate(frame, frame, cv::ROTATE_180);
+            else if (rotation == 270) cv::rotate(frame, frame, cv::ROTATE_90_COUNTERCLOCKWISE);
             timings.add("video_read", frame_start);
             stage_start = Clock::now();
             cv::Mat rgb;
