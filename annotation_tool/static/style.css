@@ -170,3 +170,7 @@ dialog input, dialog select { width: 100%; }
 @media (max-width: 950px) { .images-workspace { grid-template-columns: 220px minmax(260px, 1fr) 170px; } }
 .thermal-image { width: 100%; image-rendering: pixelated; border-radius: 3px; background: #222; }
 #thermal-panel { margin-top: 12px; }
+.thermal-card { margin-top: 8px; }
+.thermal-label { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.burst-field { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.burst-field input { width: 58px; padding: 6px; }

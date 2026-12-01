@@ -83,6 +83,15 @@ async function refresh() {
   $('take-photo').title = library.camera.reason;
   $('camera-warning').hidden = library.camera.available;
   $('camera-warning').textContent = library.camera.reason;
+  const burst = library.burst || {running: false, requested: 0, completed: 0};
+  $('start-burst').disabled = !library.camera.available || burst.running;
+  $('take-photo').disabled = !library.camera.available || burst.running;
+  $('stop-burst').hidden = !burst.running;
+  $('burst-progress').textContent = burst.requested ? `${burst.completed} / ${burst.requested}` : '';
+  if (burst.error && !state.burstErrorShown) {
+    state.burstErrorShown = burst.error;
+    toast(`Burst stopped: ${burst.error}`, true);
+  }
   $('image-progress').textContent = `${library.annotated} / ${library.items.length} done`;
   $('dataset-count').textContent = `${library.annotated} annotated`;
   renderCategories();
@@ -153,12 +162,16 @@ async function openImage(id) {
   picture.src = `/api/images/${id}/file`;
   const {meta} = state.detail;
   $('image-title').textContent = meta.filename;
-  $('image-meta').textContent = `${meta.width}×${meta.height}, ${meta.source} by ${meta.editor}, ${new Date(meta.created * 1000).toLocaleString()}`;
-  $('thermal-panel').hidden = !meta.thermal;
-  if (meta.thermal) {
-    $('thermal-image').src = `/api/images/${id}/thermal`;
-    $('thermal-range').textContent = `${meta.thermal.min_c}–${meta.thermal.max_c} °C`;
-  }
+  const eventText = meta.event_id ? `, event ${meta.event_id}` : '';
+  $('image-meta').textContent = `${meta.width}×${meta.height}, ${meta.source} by ${meta.editor}, ${new Date(meta.created * 1000).toLocaleString()}${eventText}`;
+  const thermals = meta.thermals || (meta.thermal ? {'thermal-1': meta.thermal} : {});
+  $('thermal-panel').hidden = !Object.keys(thermals).length;
+  $('thermal-list').replaceChildren(...Object.entries(thermals).map(([camera, range]) =>
+    element('div', {class: 'thermal-card'},
+      element('div', {class: 'thermal-label'},
+        element('strong', {}, camera),
+        element('span', {class: 'count-pill'}, `${range.min_c}–${range.max_c} °C`)),
+      element('img', {class: 'thermal-image', src: `/api/images/${id}/thermal/${camera}`, alt: camera}))));
   $('image-empty').hidden = true;
   $('image-canvas').hidden = false;
   renderStatus();
@@ -381,6 +394,25 @@ $('take-photo').addEventListener('click', async () => {
   } catch (error) { toast(error.message, true); }
   button.textContent = 'Take photo';
   button.disabled = !state.library?.camera.available;
+});
+
+$('start-burst').addEventListener('click', async () => {
+  const count = Number($('burst-count').value);
+  const interval_seconds = Number($('burst-interval').value);
+  state.burstErrorShown = '';
+  try {
+    await api('/api/images/burst', 'POST', {count, interval_seconds});
+    toast(`Burst started: ${count} photos.`);
+    await refresh();
+  } catch (error) { toast(error.message, true); }
+});
+
+$('stop-burst').addEventListener('click', async () => {
+  try {
+    await api('/api/images/burst', 'DELETE');
+    toast('Stopping burst after the current photo…');
+    await refresh();
+  } catch (error) { toast(error.message, true); }
 });
 
 $('upload-images').addEventListener('click', () => $('upload-files').click());

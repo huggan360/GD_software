@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -26,6 +27,7 @@ from annotation_tool.settings import read_mode
 from annotation_tool.store import StoreError, category_name
 
 IMAGE_ID = re.compile(r"[0-9a-f]{24}")
+THERMAL_ID = re.compile(r"thermal-[0-9]+")
 EXTENSIONS = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png"}
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 # Värmekamerans bild roteras medurs som i edge:s thermal-live-vy.
@@ -46,6 +48,11 @@ class BoxRequest(BaseModel):
 
 class AnnotationRequest(BaseModel):
     boxes: list[BoxRequest] = Field(max_length=200)
+
+
+class BurstRequest(BaseModel):
+    count: int = Field(default=60, ge=1, le=500)
+    interval_seconds: float = Field(default=1.0, ge=0.5, le=60.0)
 
 
 def heat_colour(value):
@@ -69,6 +76,16 @@ def render_thermal(frame, destination, rotation):
     return {"min_c": round(low, 1), "max_c": round(high, 1)}
 
 
+def thermal_image_path(folder, camera):
+    """Resolve one thermal image, including the pre-multi-camera filename."""
+    path = Path(folder) / f"{camera}.png"
+    if not path.is_file() and camera == "thermal-1":
+        legacy = Path(folder) / "thermal.png"
+        if legacy.is_file():
+            return legacy
+    return path
+
+
 # ---------------------
 # One folder per photo: the image, a thumbnail, meta.json and annotation.json once saved
 # ---------------------
@@ -77,6 +94,18 @@ class ImageLibrary:
         self.settings = settings
         self.root = Path(settings["storage"]) / "images"
         self.dataset = Path(settings["storage"]) / "yolo_dataset"
+        self.burst_lock = threading.Lock()
+        self.burst_stop = threading.Event()
+        self.burst_process = None
+        self.burst = {
+            "running": False,
+            "requested": 0,
+            "completed": 0,
+            "interval_seconds": 1.0,
+            "last_id": None,
+            "warning": "",
+            "error": "",
+        }
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.camera_lock = threading.Lock()
@@ -114,7 +143,7 @@ class ImageLibrary:
     # ---------------------
     # Add a photo (camera or upload)
     # ---------------------
-    def add(self, source, filename, editor, origin, thermal=None):
+    def add(self, source, filename, editor, origin, thermals=None, acquisition=None):
         suffix = EXTENSIONS.get(Path(filename).suffix.lower())
         if suffix is None:
             raise StoreError("Upload JPG or PNG images.")
@@ -135,16 +164,27 @@ class ImageLibrary:
                 thumbnail = upright.convert("RGB")
                 thumbnail.thumbnail((320, 320))
                 thumbnail.save(staging / "thumb.jpg", quality=80)
-            heat = None
-            if thermal is not None:
-                shutil.copyfile(thermal, staging / "thermal.json")
-                rotation = int(self.settings.get("thermal_rotation", 270))
-                heat = render_thermal(json.loads(thermal.read_text()), staging / "thermal.png", rotation)
-            write_json(staging / "meta.json", {
+            heat = {}
+            rotation = int(self.settings.get("thermal_rotation", 270))
+            for camera, thermal in sorted((thermals or {}).items()):
+                if not THERMAL_ID.fullmatch(camera):
+                    raise StoreError(f"Invalid thermal camera ID: {camera}")
+                shutil.copyfile(thermal, staging / f"{camera}.json")
+                heat[camera] = render_thermal(
+                    json.loads(thermal.read_text()), staging / f"{camera}.png", rotation
+                )
+            metadata = {
                 "id": image_id, "filename": Path(filename).name[:200], "image": target.name,
                 "width": width, "height": height, "created": time.time(),
-                "editor": editor, "source": origin, "thermal": heat,
-            })
+                "editor": editor, "source": origin, "thermals": heat,
+            }
+            if acquisition:
+                metadata.update({
+                    "event_id": acquisition.get("event_id"),
+                    "captured_at": acquisition.get("captured_at"),
+                    "rgb_camera": acquisition.get("rgb_camera"),
+                })
+            write_json(staging / "meta.json", metadata)
             staging.rename(self.root / image_id)
             # Skriv till SD-kortet direkt, så att ett strömavbrott inte lämnar tomma filer.
             os.sync()
@@ -182,17 +222,145 @@ class ImageLibrary:
                                       capture_output=True, text=True, timeout=60)
             if finished.returncode != 0 or not photo.is_file():
                 raise StoreError(f"Camera failed: {(finished.stderr or finished.stdout).strip()[-400:]}", 500)
-            # Edge sparar värmebilden bredvid fotot. Saknas den är fotot ändå användbart.
-            thermal = photo.with_suffix(".thermal.json")
-            thermal = thermal if thermal.is_file() else None
-            image_id = self.add(photo, time.strftime("photo-%Y%m%d-%H%M%S.jpg"), editor, "camera", thermal)
-            warning = "" if thermal else "No thermal image: " + (finished.stderr.strip()[-300:] or "thermal camera is off")
-            return {"id": image_id, "warning": warning}
+            return self._store_captured_photo(photo, editor, finished.stderr)
         except subprocess.TimeoutExpired as error:
             raise StoreError("The camera did not answer within 60 s.", 500) from error
         finally:
             shutil.rmtree(staging, ignore_errors=True)
             self.camera_lock.release()
+
+    def burst_status(self):
+        with self.burst_lock:
+            return dict(self.burst)
+
+    def start_burst(self, editor, count, interval_seconds):
+        state = self.camera_state()
+        if not state["available"]:
+            raise StoreError(state["reason"], 409)
+        with self.burst_lock:
+            if self.burst["running"]:
+                raise StoreError("A burst is already running.", 409)
+            self.burst_stop.clear()
+            self.burst = {
+                "running": True,
+                "requested": count,
+                "completed": 0,
+                "interval_seconds": interval_seconds,
+                "last_id": None,
+                "warning": "",
+                "error": "",
+            }
+        threading.Thread(
+            target=self._run_burst,
+            args=(editor, count, interval_seconds),
+            name="image-burst",
+            daemon=True,
+        ).start()
+        return self.burst_status()
+
+    def stop_burst(self):
+        self.burst_stop.set()
+        with self.burst_lock:
+            process = self.burst_process
+        if process is not None and process.poll() is None:
+            process.send_signal(signal.SIGINT)
+        return self.burst_status()
+
+    def _run_burst(self, editor, count, interval_seconds):
+        command = self._burst_command(count, interval_seconds)
+        if command is not None:
+            self._run_fast_burst(editor, command)
+            with self.burst_lock:
+                self.burst["running"] = False
+            return
+        next_capture = time.monotonic()
+        for _ in range(count):
+            if self.burst_stop.wait(max(0.0, next_capture - time.monotonic())):
+                break
+            try:
+                result = self.capture(editor)
+            except Exception as error:
+                with self.burst_lock:
+                    self.burst["error"] = str(error)
+                break
+            with self.burst_lock:
+                self.burst["completed"] += 1
+                self.burst["last_id"] = result["id"]
+                self.burst["warning"] = result.get("warning", "")
+            next_capture += interval_seconds
+        with self.burst_lock:
+            self.burst["running"] = False
+
+    def _burst_command(self, count, interval_seconds):
+        command = [*map(str, self.settings.get("capture_command") or [])]
+        if "--capture-image" not in command:
+            return None
+        command[command.index("--capture-image")] = "--capture-burst"
+        return command + [
+            "{destination}",
+            "--burst-count",
+            str(count),
+            "--burst-interval",
+            str(interval_seconds),
+        ]
+
+    def _run_fast_burst(self, editor, command):
+        staging = self.root / f".burst-{secrets.token_hex(6)}"
+        staging.mkdir()
+        output = []
+        try:
+            command = [str(staging) if part == "{destination}" else part for part in command]
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            with self.burst_lock:
+                self.burst_process = process
+            assert process.stdout is not None
+            for line in process.stdout:
+                output.append(line.rstrip())
+                if not line.startswith("BURST_IMAGE "):
+                    continue
+                photo = Path(line.removeprefix("BURST_IMAGE ").strip())
+                result = self._store_captured_photo(photo, editor, "")
+                with self.burst_lock:
+                    self.burst["completed"] += 1
+                    self.burst["last_id"] = result["id"]
+                    self.burst["warning"] = result.get("warning", "")
+            returncode = process.wait()
+            if returncode and not self.burst_stop.is_set():
+                raise RuntimeError("Burst process failed: " + "\n".join(output[-8:])[-600:])
+        except Exception as error:
+            with self.burst_lock:
+                self.burst["error"] = str(error)
+        finally:
+            with self.burst_lock:
+                self.burst_process = None
+            shutil.rmtree(staging, ignore_errors=True)
+
+    def _store_captured_photo(self, photo, editor, stderr):
+        thermals = {
+            path.stem.removeprefix(photo.stem + "."): path
+            for path in photo.parent.glob(photo.stem + ".thermal-*.json")
+        }
+        legacy = photo.with_suffix(".thermal.json")
+        if legacy.is_file() and not thermals:
+            thermals["thermal-1"] = legacy
+        metadata_path = photo.with_suffix(".metadata.json")
+        acquisition = json.loads(metadata_path.read_text()) if metadata_path.is_file() else {}
+        image_id = self.add(
+            photo,
+            time.strftime("photo-%Y%m%d-%H%M%S.jpg"),
+            editor,
+            "camera",
+            thermals,
+            acquisition,
+        )
+        warning = "" if thermals else "No thermal image: " + (stderr.strip()[-300:] or "thermal camera is off")
+        return {"id": image_id, "warning": warning}
 
     # ---------------------
     # Save boxes, then rebuild the YOLO dataset
@@ -267,11 +435,20 @@ class ImageLibrary:
                     # Tom bild: negativt exempel med tom labelfil, som i GD_tracking.
                     writer.writerow(dict(common, product_name="", class_id="", xmin="", ymin="", xmax="", ymax=""))
                 (output / "labels" / split / (meta["id"] + ".txt")).write_text("".join(lines))
-                # Värmebilden följer med under samma namn, utanför YOLO:s images/ och labels/.
-                thermal = self.root / meta["id"] / "thermal.json"
-                if thermal.is_file():
+                # Thermal data follows the same image ID outside YOLO images/labels.
+                for thermal in sorted((self.root / meta["id"]).glob("thermal-*.json")):
                     (output / "thermal" / split).mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(thermal, output / "thermal" / split / (meta["id"] + ".json"))
+                    shutil.copy2(
+                        thermal,
+                        output / "thermal" / split / f"{meta['id']}.{thermal.stem}.json",
+                    )
+                legacy_thermal = self.root / meta["id"] / "thermal.json"
+                if legacy_thermal.is_file():
+                    (output / "thermal" / split).mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(
+                        legacy_thermal,
+                        output / "thermal" / split / f"{meta['id']}.thermal-1.json",
+                    )
         settings = {"path": str(self.dataset.resolve()), "train": "images/train", "val": "images/val", "names": names}
         (output / "dataset.yaml").write_text(yaml.safe_dump(settings, allow_unicode=True, sort_keys=False), encoding="utf-8")
         (output / "classes.txt").write_text("".join(name + "\n" for name in names), encoding="utf-8")
@@ -319,6 +496,7 @@ def add_image_routes(app, settings, store):
             "camera": library.camera_state(),
             "annotated": sum(item["annotated"] for item in items),
             "mode": read_mode(settings),
+            "burst": library.burst_status(),
         }
 
     @app.post("/api/images")
@@ -345,6 +523,19 @@ def add_image_routes(app, settings, store):
     def capture(x_session: str = Header()):
         return library.capture(editor(x_session))
 
+    @app.post("/api/images/burst")
+    def start_burst(body: BurstRequest, x_session: str = Header()):
+        return library.start_burst(
+            editor(x_session),
+            body.count,
+            body.interval_seconds,
+        )
+
+    @app.delete("/api/images/burst")
+    def stop_burst(x_session: str = Header()):
+        editor(x_session)
+        return library.stop_burst()
+
     @app.get("/api/images/dataset")
     def download_dataset(x_session: str = Header()):
         from starlette.background import BackgroundTask
@@ -369,9 +560,19 @@ def add_image_routes(app, settings, store):
 
     @app.get("/api/images/{image_id}/thermal")
     def image_thermal(image_id: str):
-        path = library.folder(image_id) / "thermal.png"
+        folder = library.folder(image_id)
+        path = next(iter(sorted(folder.glob("thermal-*.png"))), folder / "thermal.png")
         if not path.is_file():
             raise StoreError("This image has no thermal picture.", 404)
+        return FileResponse(path)
+
+    @app.get("/api/images/{image_id}/thermal/{camera}")
+    def image_thermal_camera(image_id: str, camera: str):
+        if not THERMAL_ID.fullmatch(camera):
+            raise StoreError("Invalid thermal camera ID.", 400)
+        path = thermal_image_path(library.folder(image_id), camera)
+        if not path.is_file():
+            raise StoreError("This thermal camera has no picture.", 404)
         return FileResponse(path)
 
     @app.put("/api/images/{image_id}/annotation")

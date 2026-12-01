@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Images</title>
-  <link rel="stylesheet" href="/static/style.css?v=13">
-  <script src="/static/images.js?v=4" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=15">
+  <script src="/static/images.js?v=6" defer></script>
 </head>
 <body>
   <!-- ---------------------------------------------------- -->
@@ -19,6 +19,11 @@
       <button id="upload-images">Upload images</button>
       <input id="upload-files" type="file" accept="image/jpeg,image/png" multiple hidden>
       <button id="take-photo" class="primary" disabled>Take photo</button>
+      <label class="burst-field">Burst <input id="burst-count" type="number" min="1" max="500" value="60"></label>
+      <label class="burst-field">every <input id="burst-interval" type="number" min="0.5" max="60" step="0.5" value="1"> s</label>
+      <button id="start-burst" disabled>Start burst</button>
+      <button id="stop-burst" class="quiet" hidden>Stop</button>
+      <span id="burst-progress" class="muted"></span>
       <span id="user-badge" class="user-badge"></span>
     </div>
   </header>
@@ -33,7 +38,7 @@
       <div class="panel-heading"><h2>Boxes</h2><span id="box-count" class="count-pill">0</span></div>
       <div id="box-list" class="box-list"></div>
       <p id="annotation-info" class="muted"></p>
-      <div id="thermal-panel" hidden><div class="panel-heading"><h2>Thermal</h2><span id="thermal-range" class="count-pill"></span></div><img id="thermal-image" class="thermal-image" alt="Thermal image"></div>
+      <div id="thermal-panel" hidden><div class="panel-heading"><h2>Thermal</h2></div><div id="thermal-list"></div></div>
       <div class="review-actions">
         <label class="empty-check"><input id="jump-next" type="checkbox" checked>Open next unannotated after saving</label>
         <button id="save-annotation" class="primary">Save</button>
