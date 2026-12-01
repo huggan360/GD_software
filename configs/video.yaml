@@ -13,19 +13,22 @@ classifier:
   hef: vit/nextvit_small.hef
   labels: vit/classes.txt
   confidence: 0.0
+  # Så många bilder utspridda över varje spår som Next-ViT klassificerar. Sannolikheterna medelvärdesbildas och
+  # miniatyrbilden (thumbnail-ID.jpg bredvid resultatet) är bilden där den valda kategorin fick högst sannolikhet.
+  photos_per_track: 20
 tracking:
   max_gap_seconds: 1.0
   minimum_movement: 0.03
 learning:
   # Kontinuerlig inlärning med ett visuellt minne (se use_memory i src/product_decision.cpp).
-  # På: varje klassificerat spår får sin ViT-bild (photo-ID.jpg bredvid resultatet) och bildens
-  # embedding (features) i resultatet, och minnet nedan används. Av: inget av detta.
+  # På: varje klassificerat spår får sin embedding (features, medel över spårets bilder) i resultatet
+  # och minnet nedan används. Av: inget av detta.
   enabled: true
   # Rättelser som programmet ska komma ihåg: [{"name": "...", "features": [embedding från Next-ViT]}, ...]
   # Rättelser med en embedding från en annan modell (annan längd) hoppas över.
   # Filen fylls på utifrån och får saknas. Sökvägen är relativ till models_directory.
   memory: memory/memory.json
-  similarity: 0.70  # Minsta cosinuslikhet för att minnets namn ska användas (på Pi-spår var minnet rätt i 11 av 11 fall över 0.70).
+  similarity: 0.70  # Minsta cosinuslikhet för att minnets namn ska användas. Uppmätt med gamla ViT:n (rätt i 11 av 11 fall), prova om för Next-ViT.
 cameras:
   fridge: {}
   door: {}

@@ -26,6 +26,9 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 
     YAML::Node config = settings.values, tracking = config["tracking"];
 
+    // Så många bilder utspridda över varje spår klassificeras av Next-ViT (classifier.photos_per_track).
+    int photos_per_track = config["classifier"]["photos_per_track"].as<int>(20);
+
     // Kontinuerlig inlärning (learning i video.yaml). Minnet med rättelser läses en gång per körning.
     bool learning = config["learning"]["enabled"].as<bool>(false);
     std::filesystem::path memory_file = settings.model_folder / config["learning"]["memory"].as<std::string>("memory/memory.json");
@@ -103,11 +106,11 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         std::vector<TrackedObject> objects = tracker.update(boxes, time);
 
 //-------------------
-// Steg F: Spara produktbilder utspridda över spåret, en av dem går senare till ViT
+// Steg F: Spara produktbilder utspridda över spåret, de går senare till Next-ViT
 //-------------------
 
         for (const TrackedObject& object : objects) {
-            keep_product_photo(products[object.id], rgb, object.box, time);
+            keep_product_photo(products[object.id], rgb, object.box, time, photos_per_track);
         }
 
         timings.add("frame_latency", current.started);
@@ -130,12 +133,11 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         find_movements(product, width, offset);
         double movement = track_movement(product.observations);
         timings.add("zones_movement", stage_start);
-        choose_photo(product); // en bild: den största och skarpaste mitt i spåret
         if (!product.photos.empty() && (!product.events.empty() || movement >= tracking["minimum_movement"].as<double>())) {
 
 
                 //-------------------
-                // Steg I: Klassificera produktbilden med Next-ViT och bestäm produktnamnet
+                // Steg I: Klassificera spårets bilder med Next-ViT och bestäm produktnamnet
                 //-------------------
 
 
@@ -146,17 +148,19 @@ Json process_video(const RunOptions& options, const Settings& settings) {
                 }
 
                 stage_start = Clock::now();
-                decide_product(product, *vit, config["classifier"]["confidence"].as<float>()); // ViT bestämmer produktnamnet.
+                decide_product(product, *vit, config["classifier"]["confidence"].as<float>()); // medel över spårets bilder
                 timings.add("vit_total", stage_start);
 
-                // Kontinuerlig inlärning: använd minnet och spara bilden och dess embedding i resultatet.
+                // Miniatyrbilden sparas bredvid resultatet: bilden där Next-ViT var säkrast.
+                std::string thumbnail = "thumbnail-" + product.details["id"].get<std::string>() + ".jpg";
+                cv::Mat bgr;
+                cv::cvtColor(product.photos[product.thumbnail].image, bgr, cv::COLOR_RGB2BGR);
+                cv::imwrite((options.result_file.parent_path() / thumbnail).string(), bgr);
+                product.details["thumbnail"] = thumbnail;
+
+                // Kontinuerlig inlärning: använd minnet och spara spårets embedding i resultatet.
                 if (learning) {
                     use_memory(product, memory, config["learning"]["similarity"].as<float>(0.70f));
-                    std::string photo_file = "photo-" + product.details["id"].get<std::string>() + ".jpg";
-                    cv::Mat bgr;
-                    cv::cvtColor(product.photos.front().image, bgr, cv::COLOR_RGB2BGR);
-                    cv::imwrite((options.result_file.parent_path() / photo_file).string(), bgr);
-                    product.details["photo_file"] = photo_file;
                     product.details["features"] = product.features;
                 }
 

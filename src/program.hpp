@@ -54,9 +54,9 @@ struct Detection {
     int label;
 };
 
-// produktbild till vit. quality = skärpa gånger yta, högre är bättre.
+// produktbild till Next-ViT
 struct ProductPhoto {
-    double quality, time;
+    double time;
     cv::Mat image;
 };
 
@@ -71,7 +71,8 @@ struct ProductTrack {
     std::vector<ProductPhoto> photos;
     std::vector<Observation> observations;
     Json events = Json::array();
-    std::vector<float> features;            // bildens embedding från Next-ViT, används av minnet
+    std::vector<float> features;            // spårets embedding från Next-ViT (medel över bilderna), används av minnet
+    int thumbnail = 0;                      // bilden där Next-ViT var säkrast på den valda kategorin
     int frames_seen = 0, photo_step = 1;    // för att sprida ut bilderna över spåret
 };
 
@@ -174,9 +175,7 @@ Json process_video(const RunOptions& options, const Settings& settings);
 
 void decide_product(ProductTrack& track, VitClassifier& vit, float minimum_score);
 
-void keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time);
-
-void choose_photo(ProductTrack& track);
+void keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time, int max_photos);
 
 void use_memory(ProductTrack& track, const Json& memory, float minimum_similarity);
 
