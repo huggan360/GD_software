@@ -26,9 +26,6 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 
     YAML::Node config = settings.values, tracking = config["tracking"];
 
-    // Så många bilder utspridda över varje spår klassificeras av Next-ViT (classifier.photos_per_track).
-    int photos_per_track = config["classifier"]["photos_per_track"].as<int>(20);
-
     // Kontinuerlig inlärning (learning i video.yaml). Minnet med rättelser läses en gång per körning.
     bool learning = config["learning"]["enabled"].as<bool>(false);
     std::filesystem::path memory_file = settings.model_folder / config["learning"]["memory"].as<std::string>("memory/memory.json");
@@ -55,7 +52,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     //-------------------
 
     stage_start = Clock::now();
-    auto yolo = std::make_unique<YoloClassifier>(settings);
+    YoloClassifier yolo(settings);
     timings.add("yolo_load", stage_start);
     stage_start = Clock::now();
     Tracker tracker(fps, tracking, cv::Size(width, height));
@@ -79,7 +76,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 //-------------------
 
         // Fyll bara de lediga platserna. En full kö väntar; den kastar aldrig bort bildrutor.
-        while (!video_finished && int(frames.size()) < yolo->queue_size) {
+        while (!video_finished && int(frames.size()) < yolo.queue_size) {
             auto frame_start = Clock::now();
             bool has_frame = video.read(frame);
             if (!has_frame) { timings.add("video_eof", frame_start); video_finished = true; break; }
@@ -88,7 +85,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
             cv::Mat rgb;
             cv::cvtColor(frame(cv::Rect(0, 0, visible_width, height)), rgb, cv::COLOR_BGR2RGB);
             timings.add("frame_prepare", stage_start);
-            yolo->send(rgb); //till YOLO; Hailo fortsätter medan vi arbetar vidare
+            yolo.send(rgb); //till YOLO; Hailo fortsätter medan vi arbetar vidare
             frames.push_back({frame_number++ / fps, std::move(rgb), frame_start});
         }
         if (frames.empty()) break;
@@ -101,23 +98,22 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         VideoFrame current = std::move(frames.front());
         frames.pop_front();
         const cv::Mat& rgb = current.rgb;
-        std::vector<Detection> boxes = yolo->receive();
+        std::vector<Detection> boxes = yolo.receive();
         double time = current.time;
         std::vector<TrackedObject> objects = tracker.update(boxes, time);
 
 //-------------------
-// Steg F: Spara produktbilder utspridda över spåret, de går senare till Next-ViT
+// Steg F: Spara produktbilder utspridda över spåret, en av dem går senare till ViT
 //-------------------
 
         for (const TrackedObject& object : objects) {
-            keep_product_photo(products[object.id], rgb, object.box, time, photos_per_track);
+            keep_product_photo(products[object.id], rgb, object.box, time);
         }
 
         timings.add("frame_latency", current.started);
     }
 
     timings.add("frames_wall", frames_start);
-    yolo.reset(); // Videon är klar: YOLO släpper Hailo så att Next-ViT kan använda den.
     Json tracks = Json::array(), movements = Json::array();
 
 
@@ -125,7 +121,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 // Steg H: Bedöm objektens rörelse och passager mellan zonerna
 //-------------------
 
-// Next-ViT laddas på Hailo först när ett objekt behöver klassificeras.
+// Äger ViT-modellen och laddar den först när ett objekt behöver klassificeras.
     std::unique_ptr<VitClassifier> vit;
     for (auto& item : products) {
         ProductTrack& product = item.second;
@@ -133,34 +129,33 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         find_movements(product, width, offset);
         double movement = track_movement(product.observations);
         timings.add("zones_movement", stage_start);
+        choose_photo(product); // en bild: den största och skarpaste mitt i spåret
         if (!product.photos.empty() && (!product.events.empty() || movement >= tracking["minimum_movement"].as<double>())) {
 
 
                 //-------------------
-                // Steg I: Klassificera spårets bilder med Next-ViT och bestäm produktnamnet
+                // Steg I: Klassificera produktbilderna och bestäm produktnamnet
                 //-------------------
 
 
                 if (!vit) {
                     stage_start = Clock::now();
-                    vit = std::make_unique<VitClassifier>(settings);
+                    vit = std::make_unique<VitClassifier>(settings.vit_file);
                     timings.add("vit_load", stage_start);
                 }
 
                 stage_start = Clock::now();
-                decide_product(product, *vit, config["classifier"]["confidence"].as<float>()); // medel över spårets bilder
+                decide_product(product, *vit, config["classifier"]["confidence"].as<float>()); // ViT bestämmer produktnamnet.
                 timings.add("vit_total", stage_start);
 
-                // Miniatyrbilden sparas bredvid resultatet: bilden där Next-ViT var säkrast.
-                std::string thumbnail = "thumbnail-" + product.details["id"].get<std::string>() + ".jpg";
-                cv::Mat bgr;
-                cv::cvtColor(product.photos[product.thumbnail].image, bgr, cv::COLOR_RGB2BGR);
-                cv::imwrite((options.result_file.parent_path() / thumbnail).string(), bgr);
-                product.details["thumbnail"] = thumbnail;
-
-                // Kontinuerlig inlärning: använd minnet och spara spårets embedding i resultatet.
+                // Kontinuerlig inlärning: använd minnet och spara bilden och dess embedding i resultatet.
                 if (learning) {
                     use_memory(product, memory, config["learning"]["similarity"].as<float>(0.70f));
+                    std::string photo_file = "photo-" + product.details["id"].get<std::string>() + ".jpg";
+                    cv::Mat bgr;
+                    cv::cvtColor(product.photos.front().image, bgr, cv::COLOR_RGB2BGR);
+                    cv::imwrite((options.result_file.parent_path() / photo_file).string(), bgr);
+                    product.details["photo_file"] = photo_file;
                     product.details["features"] = product.features;
                 }
 

@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 #include <ByteTrack/BYTETracker.h>
+#include <torch/script.h>
 #include <yaml-cpp/yaml.h>
 #include <hailo/hailort.hpp>
 
@@ -54,9 +55,9 @@ struct Detection {
     int label;
 };
 
-// produktbild till Next-ViT
+// produktbild till vit. quality = skärpa gånger yta, högre är bättre.
 struct ProductPhoto {
-    double time;
+    double quality, time;
     cv::Mat image;
 };
 
@@ -71,8 +72,7 @@ struct ProductTrack {
     std::vector<ProductPhoto> photos;
     std::vector<Observation> observations;
     Json events = Json::array();
-    std::vector<float> features;            // spårets embedding från Next-ViT (medel över bilderna), används av minnet
-    int thumbnail = 0;                      // bilden där Next-ViT var säkrast på den valda kategorin
+    std::vector<float> features;            // bildens embedding från ViT, används av minnet
     int frames_seen = 0, photo_step = 1;    // för att sprida ut bilderna över spåret
 };
 
@@ -91,7 +91,7 @@ struct RunOptions {
 // filer och inställningar som används
 struct Settings {
     YAML::Node values;
-    std::filesystem::path model_folder, vit_file, vit_label_file, yolo_file, label_file;
+    std::filesystem::path model_folder, vit_file, yolo_file, label_file;
 };
 
 
@@ -100,22 +100,15 @@ struct HailoRequest;
 
 
 
-// Kör Next-ViT på Hailo-8. Ger kategoripoäng och bildens embedding (används av minnet).
+// Kör ViT på cpu.
 class VitClassifier {
     public:
-        VitClassifier(const Settings& settings);
-        ~VitClassifier();
+        VitClassifier(const std::filesystem::path& file);
 
         std::vector<float> classify(const cv::Mat& image, std::vector<float>& features);
         std::vector<std::string> class_names;
     private:
-        std::unique_ptr<hailort::VDevice> device;
-        std::shared_ptr<hailort::InferModel> model;
-        hailort::ConfiguredInferModel network;
-        std::unique_ptr<hailort::ConfiguredInferModel::Bindings> bindings;
-        std::vector<uint8_t> input;
-        std::vector<float> logits, embedding;
-        int size = 224;
+        torch::jit::Module network;
 };
 
 
@@ -169,13 +162,13 @@ Settings load_settings(const RunOptions& options);
 
 cv::Mat resize_for_yolo(const cv::Mat& image, int width, int height, float& scale, int& left, int& top);
 
-cv::Mat prepare_for_vit(const cv::Mat& image, int size);
-
 Json process_video(const RunOptions& options, const Settings& settings);
 
 void decide_product(ProductTrack& track, VitClassifier& vit, float minimum_score);
 
-void keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time, int max_photos);
+void keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time);
+
+void choose_photo(ProductTrack& track);
 
 void use_memory(ProductTrack& track, const Json& memory, float minimum_similarity);
 
