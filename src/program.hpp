@@ -56,7 +56,7 @@ struct Detection {
     std::vector<float> class_scores;
 };
 
-// produktbild till vit
+// produktbild till vit. quality = skärpa gånger yta, högre är bättre.
 struct ProductPhoto {
     double quality, time;
     cv::Mat image;
@@ -74,6 +74,8 @@ struct ProductTrack {
     std::vector<ProductPhoto> photos;
     std::vector<Observation> observations;
     Json events = Json::array();
+    std::vector<float> features;            // bildens embedding från ViT, används av minnet
+    int frames_seen = 0, photo_step = 1;    // för att sprida ut bilderna över spåret
 };
 
 // Ett objekt som ByteTrack har följt i den aktuella bildrutan.
@@ -87,7 +89,6 @@ struct TrackedObject {
 // Det som orkestratorn skickar när programmet startas.
 struct RunOptions {
     std::filesystem::path request_file, result_file, config_file, model_folder;
-    std::string record_id, mode;
 };
 
 // filer och inställningar som används
@@ -108,7 +109,7 @@ class VitClassifier {
     public:
         VitClassifier(const std::filesystem::path& file);
 
-        std::vector<float> classify(const cv::Mat& image);
+        std::vector<float> classify(const cv::Mat& image, std::vector<float>& features);
         std::vector<std::string> class_names;
     private:
         torch::jit::Module network;
@@ -175,7 +176,11 @@ void save_yolo_predictions(ProductTrack& track, const std::vector<std::string>& 
 
 void decide_product(ProductTrack& track, VitClassifier& vit, const std::vector<int>& class_order, float vit_weight, float minimum_score);
 
-bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time, int max_photos);
+bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time);
+
+void choose_photo(ProductTrack& track);
+
+void use_memory(ProductTrack& track, const Json& memory, float minimum_similarity);
 
 Json product_result(const ProductTrack& track);
 

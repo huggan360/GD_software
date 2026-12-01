@@ -1,6 +1,7 @@
 #include "program.hpp"
 #include <algorithm>
 #include <deque>
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
@@ -24,8 +25,12 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     double offset = request.value("offset_seconds", 0.0);
 
     YAML::Node config = settings.values, tracking = config["tracking"];
-    // Hur många bilder per spår som sparas till ViT (classifier.photos_per_track). Saknas inställningen används 5 som förut.
-    int photos_per_track = std::max(1, config["classifier"]["photos_per_track"].as<int>(5));
+
+    // Kontinuerlig inlärning (learning i video.yaml). Minnet med rättelser läses en gång per körning.
+    bool learning = config["learning"]["enabled"].as<bool>(false);
+    std::filesystem::path memory_file = settings.model_folder / config["learning"]["memory"].as<std::string>("memory/memory.json");
+    Json memory = Json::array();
+    if (learning && std::filesystem::exists(memory_file)) memory = read_json(memory_file);
 
 
 //-------------------
@@ -98,13 +103,13 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         std::vector<TrackedObject> objects = tracker.update(boxes, time);
 
 //-------------------
-// Steg F: Behåll tydliga produktbilder från olika tidpunkter till ViT
+// Steg F: Spara produktbilder utspridda över spåret, en av dem går senare till ViT
 //-------------------
 
         for (const TrackedObject& object : objects) {
             ProductTrack& product = products[object.id];
             // Koppla YOLO-poängen till bilden bara om den sparades.
-            if (keep_product_photo(product, rgb, object.box, time, photos_per_track)) product.photos.back().yolo_scores = object.yolo_scores;
+            if (keep_product_photo(product, rgb, object.box, time)) product.photos.back().yolo_scores = object.yolo_scores;
         }
 
         timings.add("frame_latency", current.started);
@@ -127,6 +132,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         find_movements(product, width, offset);
         double movement = track_movement(product.observations);
         timings.add("zones_movement", stage_start);
+        choose_photo(product); // en bild: den största och skarpaste mitt i spåret
         save_yolo_predictions(product, yolo.class_names);
         if (!product.photos.empty() && (!product.events.empty() || movement >= tracking["minimum_movement"].as<double>())) {
 
@@ -147,6 +153,17 @@ Json process_video(const RunOptions& options, const Settings& settings) {
                 decide_product(product, *vit, class_order, settings.vit_weight, config["classifier"]["confidence"].as<float>()); // Här vägs modellernas förslag samman.
                 timings.add("vit_total", stage_start);
 
+                // Kontinuerlig inlärning: använd minnet och spara bilden och dess embedding i resultatet.
+                if (learning) {
+                    use_memory(product, memory, config["learning"]["similarity"].as<float>(0.70f));
+                    std::string photo_file = "photo-" + product.details["id"].get<std::string>() + ".jpg";
+                    cv::Mat bgr;
+                    cv::cvtColor(product.photos.front().image, bgr, cv::COLOR_RGB2BGR);
+                    cv::imwrite((options.result_file.parent_path() / photo_file).string(), bgr);
+                    product.details["photo_file"] = photo_file;
+                    product.details["features"] = product.features;
+                }
+
         }
         for (const auto& event : product.events) movements.push_back({{"track_id", product.details["id"]}, {"direction", event["direction"]}, {"category", product.details["category"]}, {"classification_confidence", product.details["classification_confidence"]}, {"start", event["start"]}, {"end", event["end"]}});
         tracks.push_back(product_result(product));
@@ -160,7 +177,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     // Sorterar passagerna efter tidpunkten i klippet.
     std::sort(movements.begin(), movements.end(), [](const Json& first, const Json& second) { return first["start"].get<double>() < second["start"].get<double>(); });
 
-    Json result = {{"schema_version", 2}, {"capture_id", request.at("capture_id")}, {"event_id", request.at("event_id")}, {"mode", options.mode}, {"tracks", tracks}, {"movements", movements}};
+    Json result = {{"schema_version", 2}, {"capture_id", request.at("capture_id")}, {"event_id", request.at("event_id")}, {"tracks", tracks}, {"movements", movements}};
     timings.add("result_build", stage_start);
 
     return result;

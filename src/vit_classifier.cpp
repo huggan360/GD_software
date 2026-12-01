@@ -25,15 +25,25 @@ VitClassifier::VitClassifier(const std::filesystem::path& file) {
 //---------------------------------------
 
 
-// returnerar en array med scores
-std::vector<float> VitClassifier::classify(const cv::Mat& image) {
+// returnerar en array med scores. features får bildens embedding om modellen ger en.
+std::vector<float> VitClassifier::classify(const cv::Mat& image, std::vector<float>& features) {
     auto stage_start = Clock::now();
     c10::InferenceMode inference;
     torch::Tensor input = torch::from_blob(image.data, {image.rows, image.cols, 3}, torch::kUInt8);
     timings.add("vit_tensor", stage_start);
 
     stage_start = Clock::now();
-    torch::Tensor logits = network.forward({input}).toTensor();
+    torch::IValue output = network.forward({input});
+    torch::Tensor logits;
+
+    // Modellen ger antingen bara poängen, eller poängen och bildens embedding (384 tal) som används av minnet.
+    if (output.isTuple()) {
+        logits = output.toTuple()->elements()[0].toTensor();
+        torch::Tensor embedding = output.toTuple()->elements()[1].toTensor().contiguous();
+        features.assign(embedding.data_ptr<float>(), embedding.data_ptr<float>() + embedding.numel());
+    } else {
+        logits = output.toTensor();
+    }
     timings.add("vit_forward", stage_start);
 
     stage_start = Clock::now();

@@ -61,7 +61,7 @@ void decide_product(ProductTrack& track, VitClassifier& vit, const std::vector<i
     bool combine = !class_order.empty();
     for (const ProductPhoto& photo : track.photos) {
         auto image_start = Clock::now();
-        std::vector<float> scores = vit.classify(photo.image); //------------------TILL VIT------------------------------
+        std::vector<float> scores = vit.classify(photo.image, track.features); //------------------TILL VIT------------------------------
         timings.add("vit_image_total", image_start);
         for (int i = 0; i < int(scores.size()); ++i) vit_scores[i] += scores[i] / track.photos.size();
         if (!combine) continue;
@@ -81,4 +81,30 @@ void decide_product(ProductTrack& track, VitClassifier& vit, const std::vector<i
     track.details["category"] = "unknown";
     if (best["confidence"].get<float>() >= minimum_score) track.details["category"] = best["category"];
     timings.add("vit_decision", decision_start);
+}
+
+// Kontinuerlig inlärning med ett visuellt minne: ViT tränas aldrig om. Varje rättelse sparas som
+// bildens embedding (384 tal från ViT, före klassificeringslagret) tillsammans med rätt namn.
+// En ny bild jämförs med alla sparade embeddings (närmaste granne) och liknar den en rättelse
+// tillräckligt mycket får produkten rättelsens namn.
+// Embeddings har längden 1, så summan av produkterna är cosinuslikheten.
+// Referens: Geirhos et al. (2025), Towards flexible perception with visual memory, ICML 2025.
+// https://arxiv.org/abs/2408.08172
+// Referens: Wang et al. (2019), SimpleShot: Revisiting Nearest-Neighbor Classification for Few-Shot Learning.
+// https://arxiv.org/abs/1911.04623
+void use_memory(ProductTrack& track, const Json& memory, float minimum_similarity) {
+    float best = minimum_similarity;
+    for (const Json& row : memory) {
+        std::vector<float> saved = row.at("features").get<std::vector<float>>();
+        if (saved.size() != track.features.size()) continue;
+
+        float similarity = 0;
+        for (int i = 0; i < int(saved.size()); ++i) similarity += saved[i] * track.features[i];
+
+        if (similarity >= best) {
+            best = similarity;
+            track.details["category"] = row.at("name");
+            track.details["memory_similarity"] = similarity;
+        }
+    }
 }

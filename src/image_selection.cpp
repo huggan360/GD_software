@@ -4,13 +4,19 @@
 #include <opencv2/imgproc.hpp>
 
 //----------------------------------------
-// Välj produktbilder till ViT
-// Vi tar ut de skarpaste bildrutorna (antal = classifier.photos_per_track i video.yaml) från hela tracket och då vill vi ha bilder från lite olika ställen men som också har bra kvalite och det är detta vi försöker åstadkomma här
+// Välj en produktbild till ViT
+// Under videon sparar vi bilder jämnt utspridda över hela spåret (högst MAX_PHOTOS st).
+// När videon är slut tar choose_photo den största och skarpaste bilden ur mittersta halvan av spåret.
 // bilden får max vara 512px för att vit inte ska gå för långsamt (men kan undersöka detta vidare såklart)
 //----------------------------------------
 
+const int MAX_PHOTOS = 20;
 
-bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time, int max_photos) {
+bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time) {
+    // Vi sparar bara var photo_step:e bildruta i spåret. photo_step fördubblas när listan blir full.
+    track.frames_seen++;
+    if ((track.frames_seen - 1) % track.photo_step != 0) return false;
+
     auto stage_start = Clock::now();
 
     int left = std::clamp(int(std::floor(box.x)), 0, image.cols); //floor och ceil avrundar olika
@@ -38,37 +44,44 @@ bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rec
     cv::Laplacian(grey, edges, CV_64F);
     cv::Scalar average, deviation;
     cv::meanStdDev(edges, average, deviation);
-    double quality = deviation[0] * deviation[0];
+    double sharpness = deviation[0] * deviation[0];
+
+    // Större och skarpare är bättre. Ytan räknas i originalbilden, innan vi förminskar.
+    double quality = sharpness * (right - left) * (bottom - top);
 
     timings.add("photo_quality", stage_start);
 
     stage_start = Clock::now();
 
-    // Om vi redan sparat max_photos bilder (classifier.photos_per_track i video.yaml) så kollar vi om den nya har bättre kvalitet
-    if (int(track.photos.size()) >= max_photos) {
-        int worst = 0;
-        for (int i = 1; i < int(track.photos.size()); ++i) {
-            if (track.photos[i].quality < track.photos[worst].quality) worst = i;
-        }
-
-        // Behåll den gamla bilden om den har lika bra eller bättre kvalitet.
-        if (quality <= track.photos[worst].quality) {
-            timings.add("photo_selection", stage_start);
-            return false;
-        }
-        track.photos.erase(track.photos.begin() + worst);
-    }
-    timings.add("photo_selection", stage_start);
-
-    stage_start = Clock::now();
-
-    // Skapa produktbilden som senare används av ViT.
+    // Skapa produktbilden som senare kan användas av ViT.
     if (scale < 1) cv::resize(product_area, photo, {}, scale, scale, cv::INTER_AREA);
     else photo = product_area.clone();
     track.photos.push_back({quality, time, photo, {}});
 
+    // För många bilder: behåll varannan (den nyaste är kvar) och spara hälften så ofta framöver.
+    if (int(track.photos.size()) > MAX_PHOTOS) {
+        std::vector<ProductPhoto> half;
+        for (int i = 0; i < int(track.photos.size()); i += 2) half.push_back(track.photos[i]);
+        track.photos = half;
+        track.photo_step *= 2;
+    }
+
     timings.add("photo_save", stage_start);
     return true;
+}
+
+// Behåller en enda bild: den största och skarpaste i mittersta halvan av spåret.
+void choose_photo(ProductTrack& track) {
+    int count = track.photos.size();
+    if (count == 0) return;
+
+    int best = count / 2;
+    for (int i = count / 4; i < count - count / 4; ++i) {
+        if (track.photos[i].quality > track.photos[best].quality) best = i;
+    }
+
+    ProductPhoto chosen = track.photos[best];
+    track.photos = {chosen};
 }
 
 // Väljer produktbilden mitt i tracket för att visa mest för att undvika att ta den bästa för detta kräver ytterligare 2 sökloopar

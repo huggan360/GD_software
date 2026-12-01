@@ -46,59 +46,34 @@ Settings load_settings(const RunOptions& options) {
     return settings;
 }
 
-// läser startargument från orkestrator
+// läser startargument: --request FIL --output FIL och valfritt --config FIL --models-dir MAPP
+// Körläget (production, test ...) behövs inte här, programmet gör samma sak i alla lägen.
 RunOptions read_options(int count, char** arguments) {
     RunOptions options;
 
     options.config_file = std::filesystem::canonical("/proc/self/exe").parent_path().parent_path() / "configs/video.yaml";
 
-    for (int i = 1; i < count; i++) {
+    // Varje argument följs av ett värde.
+    if (count % 2 == 0) throw std::runtime_error("missing value");
+
+    for (int i = 1; i < count; i += 2) {
         std::string arg = arguments[i];
-
-        if (arg == "--help") {
-            std::cout << "Du kör " "< --production | --data-aquisition | --test > " "--record-id ID --request FIL --output FIL\n"; std::exit(0);
-        }
-
-        if (arg == "--managed-retention")
-            continue;
-
-        if (arg == "--production" || arg == "--test" ||
-            arg == "--data-aquisition" || arg == "--data-acquisition") {
-
-            if (!options.mode.empty())
-                throw std::runtime_error("Välj bara ett körläge.");
-
-            if (arg == "--production")
-                options.mode = "production";
-            else if (arg == "--test")
-                options.mode = "test";
-            else
-                options.mode = "acquisition";
-
-            continue;
-            }
-
-            if (i + 1 >= count)
-                throw std::runtime_error("missing value");  //efter mode vill vi ha argument plus ett värde
-
-        std::string value = arguments[++i];
+        std::string value = arguments[i + 1];
 
         if (arg == "--request")
             options.request_file = value;
         else if (arg == "--output")
             options.result_file = value;
-        else if (arg == "--record-id")
-            options.record_id = value;
         else if (arg == "--config")
             options.config_file = value;
         else if (arg == "--models-dir")
             options.model_folder = value;
         else
-            throw std::runtime_error("Unkown argument");
+            throw std::runtime_error("Unkown argument " + arg);
     }
 
-    if (options.mode.empty() || options.record_id.empty() || options.request_file.empty() || options.result_file.empty()) {
-        throw std::runtime_error("Enter correct arguments");
+    if (options.request_file.empty() || options.result_file.empty()) {
+        throw std::runtime_error("Du kör: --request FIL --output FIL [--config FIL] [--models-dir MAPP]");
         }
 
     options.result_file = std::filesystem::absolute(options.result_file);
@@ -147,10 +122,10 @@ int main(int count, char** arguments) {
         timings.print();
 
         return 0;
-    } catch (const std::exception&) {
+    } catch (const std::exception& error) {
 
 
-        std::cerr << "Kunde inte köras" << '\n';
+        std::cerr << "Kunde inte köras: " << error.what() << '\n';
         return 1;
     }
 }

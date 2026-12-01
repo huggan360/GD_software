@@ -8,15 +8,21 @@ detector:
   max_detections: 100
   excluded_labels: [person, refrigerator]
 classifier:
-  checkpoint: vit/vit.pth  # Exported by GD_vision/compile/export.py; labels are inside.
+  checkpoint: vit/vit.pth  # Exporteras med compile/export_vit.py. Klassnamnen ligger i filen, modellen ger poäng och embedding.
   confidence: 0.0
   vit_weight: 0.7
-  photos_per_track: 1  # Antal skarpaste bilder per spår som ViT klassificerar. Färre = snabbare (ca 0,9 s per bild på Pi:n).
 tracking:
   max_gap_seconds: 1.0
   minimum_movement: 0.03
-video:
-  max_upload_mb: 1024
+learning:
+  # Kontinuerlig inlärning med ett visuellt minne (se use_memory i src/product_decision.cpp).
+  # På: varje klassificerat spår får sin ViT-bild (photo-ID.jpg bredvid resultatet) och bildens
+  # embedding (features) i resultatet, och minnet nedan används. Av: inget av detta.
+  enabled: true
+  # Rättelser som programmet ska komma ihåg: [{"name": "...", "features": [384 tal]}, ...]
+  # Filen fylls på utifrån och får saknas. Sökvägen är relativ till models_directory.
+  memory: memory/memory.json
+  similarity: 0.70  # Minsta cosinuslikhet för att minnets namn ska användas (på Pi-spår var minnet rätt i 11 av 11 fall över 0.70).
 cameras:
   fridge: {}
   door: {}

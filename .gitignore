@@ -8,6 +8,8 @@ vit/*
 !vit/.gitkeep
 yolo/*
 !yolo/.gitkeep
+memory/*
+!memory/.gitkeep
 data/*
 !data/.gitkeep
 runs/
