@@ -278,7 +278,9 @@ def add_video_routes(app, settings, store):
         path = library.folder(video_id) / name
         if not path.is_file():
             raise StoreError("File not found.", 404)
-        return FileResponse(path)
+        # Produktbilderna heter track-1.jpg, track-2.jpg ... efter plats i listan, så en omkörning skriver nya bilder
+        # med samma namn. no-cache gör att webbläsaren frågar servern varje gång i stället för att visa en gammal bild.
+        return FileResponse(path, headers={"Cache-Control": "no-cache"})
 
     @app.post("/api/videos/{video_id}/rerun")
     def rerun(video_id: str, x_session: str = Header()):

@@ -8,7 +8,7 @@ const state = {
   selected: null, signature: '',
 };
 // Samma fasta mått som i program.hpp.
-const IGNORE_RIGHT_PIXELS = 450, BORDER_ZONE_PIXELS = 100;
+const IGNORE_RIGHT_PIXELS = 450, BORDER_ZONE_PIXELS = 250;
 
 async function api(path, method = 'GET', body = undefined) {
   const headers = {};
@@ -138,8 +138,9 @@ function renderHeading() {
   const info = result ? `, ${seconds(result.video.duration)}, ${result.video.width}×${result.video.height}` : '';
   $('video-meta').textContent = `${meta.camera} camera, event ${meta.event_id}${info}`;
   const progress = meta.processing;
-  $('video-state').textContent = meta.status === 'done' ? 'Ready' : progress?.stage || meta.status;
-  $('processing-title').textContent = meta.status === 'failed' ? 'Körningen misslyckades' : meta.status === 'queued' ? 'Väntar i kö' : progress?.stage || 'Förbereder körningen';
+  // Status "new" = videon finns men modellerna har inte körts än (tryck "Run models again" för att köra dem).
+  $('video-state').textContent = meta.status === 'done' ? 'Ready' : meta.status === 'new' ? 'Not analysed' : progress?.stage || meta.status;
+  $('processing-title').textContent = meta.status === 'failed' ? 'Körningen misslyckades' : meta.status === 'queued' ? 'Väntar i kö' : meta.status === 'new' ? 'Inte analyserad än' : progress?.stage || 'Förbereder körningen';
   $('processing-detail').textContent = progress?.message || meta.message;
   $('processing-progress').hidden = meta.status !== 'running';
   if (progress?.total > 0) $('processing-progress').value = 100 * progress.completed / progress.total;
@@ -265,7 +266,9 @@ function draw() {
   const now = video.currentTime;
   for (const track of result.tracks) {
     if (!$('show-all').checked && !track.events.length && track.classification_confidence == null && track.id !== state.selected) continue;
-    const nearest = track.box ? track : track.observations.reduce((best, row) => Math.abs(row.time - now) < Math.abs(best.time - now) ? row : best);
+    // C++-programmet ger en ruta per spår (mittbilden), så rutan visas bara runt den tidpunkten.
+    // Äldre resultat från före 2026-12-01 har rutan i varje bildruta (observations) och följer spåret.
+    const nearest = track.observations?.length ? track.observations.reduce((best, row) => Math.abs(row.time - now) < Math.abs(best.time - now) ? row : best) : track;
     if (Math.abs(nearest.time - now) > window) continue;
     if (track.ignored) continue;
     context.strokeStyle = track.id === state.selected ? '#ffd400' : (track.events.length ? '#2f7fd8' : '#9aa');
