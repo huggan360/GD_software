@@ -53,14 +53,12 @@ struct Detection {
     cv::Rect2f box;
     float score;
     int label;
-    std::vector<float> class_scores;
 };
 
 // produktbild till vit. quality = skärpa gånger yta, högre är bättre.
 struct ProductPhoto {
     double quality, time;
     cv::Mat image;
-    std::vector<float> yolo_scores;
 };
 
 // håller samma föremål i klippet
@@ -83,7 +81,6 @@ struct TrackedObject {
     int id;
     cv::Rect2f box;
     float score;
-    std::vector<float> yolo_scores;
 };
 
 // Det som orkestratorn skickar när programmet startas.
@@ -95,7 +92,6 @@ struct RunOptions {
 struct Settings {
     YAML::Node values;
     std::filesystem::path model_folder, vit_file, yolo_file, label_file;
-    float vit_weight = 0.7f;
 };
 
 
@@ -166,17 +162,11 @@ Settings load_settings(const RunOptions& options);
 
 cv::Mat resize_for_yolo(const cv::Mat& image, int width, int height, float& scale, int& left, int& top);
 
-float box_overlap(const cv::Rect2f& first, const cv::Rect2f& second);
-
 Json process_video(const RunOptions& options, const Settings& settings);
 
-std::vector<int> match_class_names(const std::vector<std::string>& yolo_names, const std::vector<std::string>& vit_names);
+void decide_product(ProductTrack& track, VitClassifier& vit, float minimum_score);
 
-void save_yolo_predictions(ProductTrack& track, const std::vector<std::string>& class_names);
-
-void decide_product(ProductTrack& track, VitClassifier& vit, const std::vector<int>& class_order, float vit_weight, float minimum_score);
-
-bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time);
+void keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time);
 
 void choose_photo(ProductTrack& track);
 

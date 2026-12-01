@@ -1,5 +1,4 @@
 #include "program.hpp"
-#include <cmath>
 #include <fstream>
 #include <iostream>
 
@@ -40,8 +39,6 @@ Settings load_settings(const RunOptions& options) {
     settings.vit_file = settings.model_folder / config["classifier"]["checkpoint"].as<std::string>();
     settings.yolo_file = settings.model_folder / config["detector"]["hef"].as<std::string>();
     settings.label_file = settings.model_folder / config["detector"]["hef_labels"].as<std::string>("yolo/classes.txt");
-    settings.vit_weight = config["classifier"]["vit_weight"].as<float>(0.7f);
-    if (!std::isfinite(settings.vit_weight) || settings.vit_weight < 0 || settings.vit_weight > 1) throw std::runtime_error("vit_weight ska ligga mellan 0 och 1.");
 
     return settings;
 }

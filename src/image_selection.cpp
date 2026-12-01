@@ -12,10 +12,10 @@
 
 const int MAX_PHOTOS = 20;
 
-bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time) {
+void keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time) {
     // Vi sparar bara var photo_step:e bildruta i spåret. photo_step fördubblas när listan blir full.
     track.frames_seen++;
-    if ((track.frames_seen - 1) % track.photo_step != 0) return false;
+    if ((track.frames_seen - 1) % track.photo_step != 0) return;
 
     auto stage_start = Clock::now();
 
@@ -27,7 +27,7 @@ bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rec
     // om den är mindre än 32x32 pixlar så är det kört
     if (right - left < 32 || bottom - top < 32) {
         timings.add("photo_quality", stage_start);
-        return false;
+        return;
     }
 
     cv::Mat product_area = image(cv::Rect(left, top, right - left, bottom - top));
@@ -56,7 +56,7 @@ bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rec
     // Skapa produktbilden som senare kan användas av ViT.
     if (scale < 1) cv::resize(product_area, photo, {}, scale, scale, cv::INTER_AREA);
     else photo = product_area.clone();
-    track.photos.push_back({quality, time, photo, {}});
+    track.photos.push_back({quality, time, photo});
 
     // För många bilder: behåll varannan (den nyaste är kvar) och spara hälften så ofta framöver.
     if (int(track.photos.size()) > MAX_PHOTOS) {
@@ -67,7 +67,6 @@ bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rec
     }
 
     timings.add("photo_save", stage_start);
-    return true;
 }
 
 // Behåller en enda bild: den största och skarpaste i mittersta halvan av spåret.

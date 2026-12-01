@@ -27,7 +27,6 @@ std::vector<TrackedObject> Tracker::update(const std::vector<Detection>& boxes, 
     auto active_tracks = tracker.update(objects);
     timings.add("tracking", start);
     std::vector<TrackedObject> result;
-    std::vector<bool> used(boxes.size(), false);
 
     for (const auto& tracked : active_tracks) {
         start = Clock::now();
@@ -41,18 +40,7 @@ std::vector<TrackedObject> Tracker::update(const std::vector<Detection>& boxes, 
         cv::Rect2f position(box.x / image_size.width, box.y / image_size.height, box.width / image_size.width, box.height / image_size.height);
         products[id].observations.push_back({time, position});
         timings.add("track_record", start);
-        start = Clock::now();
-
-        int match = -1;
-        float best_overlap = 0.3f;
-        for (int i = 0; i < int(boxes.size()); ++i) {
-            float overlap = box_overlap(box, boxes[i].box);
-            if (!used[i] && overlap > best_overlap) { best_overlap = overlap; match = i; }
-        }
-        std::vector<float> yolo_scores;
-        if (match >= 0) { yolo_scores = boxes[match].class_scores; used[match] = true; }
-        timings.add("track_matching", start);
-        result.push_back({id, box, tracked->getScore(), std::move(yolo_scores)});
+        result.push_back({id, box, tracked->getScore()});
     }
     return result;
 }

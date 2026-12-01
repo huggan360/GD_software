@@ -19,13 +19,3 @@ cv::Mat resize_for_yolo(const cv::Mat& image, int width, int height, float& scal
     resized.copyTo(padded(cv::Rect(left, top, resized.cols, resized.rows)));
     return padded; //returnerar en bild
 }
-
-// Kollar överlapp mellan två boundry boxes
-// Intersection over Union (IoU)
-// Källa: https://www.ultralytics.com/glossary/intersection-over-union-iou
-float box_overlap(const cv::Rect2f& first, const cv::Rect2f& second) {
-    float intersection = (first & second).area();
-    float total_area = first.area() + second.area() - intersection;
-    if (total_area <= 0) return 0;
-    return intersection / total_area;
-}

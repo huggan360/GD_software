@@ -107,9 +107,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 //-------------------
 
         for (const TrackedObject& object : objects) {
-            ProductTrack& product = products[object.id];
-            // Koppla YOLO-poängen till bilden bara om den sparades.
-            if (keep_product_photo(product, rgb, object.box, time)) product.photos.back().yolo_scores = object.yolo_scores;
+            keep_product_photo(products[object.id], rgb, object.box, time);
         }
 
         timings.add("frame_latency", current.started);
@@ -125,7 +123,6 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 
 // Äger ViT-modellen och laddar den först när ett objekt behöver klassificeras.
     std::unique_ptr<VitClassifier> vit;
-    std::vector<int> class_order;
     for (auto& item : products) {
         ProductTrack& product = item.second;
         stage_start = Clock::now();
@@ -133,7 +130,6 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         double movement = track_movement(product.observations);
         timings.add("zones_movement", stage_start);
         choose_photo(product); // en bild: den största och skarpaste mitt i spåret
-        save_yolo_predictions(product, yolo.class_names);
         if (!product.photos.empty() && (!product.events.empty() || movement >= tracking["minimum_movement"].as<double>())) {
 
 
@@ -145,12 +141,11 @@ Json process_video(const RunOptions& options, const Settings& settings) {
                 if (!vit) {
                     stage_start = Clock::now();
                     vit = std::make_unique<VitClassifier>(settings.vit_file);
-                    class_order = match_class_names(yolo.class_names, vit->class_names);
                     timings.add("vit_load", stage_start);
                 }
 
                 stage_start = Clock::now();
-                decide_product(product, *vit, class_order, settings.vit_weight, config["classifier"]["confidence"].as<float>()); // Här vägs modellernas förslag samman.
+                decide_product(product, *vit, config["classifier"]["confidence"].as<float>()); // ViT bestämmer produktnamnet.
                 timings.add("vit_total", stage_start);
 
                 // Kontinuerlig inlärning: använd minnet och spara bilden och dess embedding i resultatet.

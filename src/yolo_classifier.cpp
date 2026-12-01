@@ -177,8 +177,6 @@ std::vector<Detection> YoloClassifier::receive() {
             detection.box = {x1, y1, x2 - x1, y2 - y1};
             detection.label = label;
             detection.score = values[4];
-            detection.class_scores.resize(class_names.size(), 0);
-            detection.class_scores[label] = detection.score;
             if (detection.box.area() > 0) detections.push_back(std::move(detection));
         }
     }

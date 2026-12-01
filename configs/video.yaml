@@ -10,7 +10,6 @@ detector:
 classifier:
   checkpoint: vit/vit.pth  # Exporteras med compile/export_vit.py. Klassnamnen ligger i filen, modellen ger poäng och embedding.
   confidence: 0.0
-  vit_weight: 0.7
 tracking:
   max_gap_seconds: 1.0
   minimum_movement: 0.03
