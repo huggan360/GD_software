@@ -13,7 +13,6 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 #include <ByteTrack/BYTETracker.h>
-#include <torch/script.h>
 #include <yaml-cpp/yaml.h>
 #include <hailo/hailort.hpp>
 
@@ -72,7 +71,7 @@ struct ProductTrack {
     std::vector<ProductPhoto> photos;
     std::vector<Observation> observations;
     Json events = Json::array();
-    std::vector<float> features;            // bildens embedding från ViT, används av minnet
+    std::vector<float> features;            // bildens embedding från Next-ViT, används av minnet
     int frames_seen = 0, photo_step = 1;    // för att sprida ut bilderna över spåret
 };
 
@@ -91,7 +90,7 @@ struct RunOptions {
 // filer och inställningar som används
 struct Settings {
     YAML::Node values;
-    std::filesystem::path model_folder, vit_file, yolo_file, label_file;
+    std::filesystem::path model_folder, vit_file, vit_label_file, yolo_file, label_file;
 };
 
 
@@ -100,15 +99,22 @@ struct HailoRequest;
 
 
 
-// Kör ViT på cpu.
+// Kör Next-ViT på Hailo-8. Ger kategoripoäng och bildens embedding (används av minnet).
 class VitClassifier {
     public:
-        VitClassifier(const std::filesystem::path& file);
+        VitClassifier(const Settings& settings);
+        ~VitClassifier();
 
         std::vector<float> classify(const cv::Mat& image, std::vector<float>& features);
         std::vector<std::string> class_names;
     private:
-        torch::jit::Module network;
+        std::unique_ptr<hailort::VDevice> device;
+        std::shared_ptr<hailort::InferModel> model;
+        hailort::ConfiguredInferModel network;
+        std::unique_ptr<hailort::ConfiguredInferModel::Bindings> bindings;
+        std::vector<uint8_t> input;
+        std::vector<float> logits, embedding;
+        int size = 224;
 };
 
 
@@ -161,6 +167,8 @@ void write_json(const std::filesystem::path& file, const Json& value);
 Settings load_settings(const RunOptions& options);
 
 cv::Mat resize_for_yolo(const cv::Mat& image, int width, int height, float& scale, int& left, int& top);
+
+cv::Mat prepare_for_vit(const cv::Mat& image, int size);
 
 Json process_video(const RunOptions& options, const Settings& settings);
 

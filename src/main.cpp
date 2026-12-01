@@ -36,7 +36,8 @@ Settings load_settings(const RunOptions& options) {
     settings.model_folder = std::filesystem::absolute(config_folder / config["models_directory"].as<std::string>());
 
     if (!options.model_folder.empty()) settings.model_folder = std::filesystem::absolute(options.model_folder);
-    settings.vit_file = settings.model_folder / config["classifier"]["checkpoint"].as<std::string>();
+    settings.vit_file = settings.model_folder / config["classifier"]["hef"].as<std::string>();
+    settings.vit_label_file = settings.model_folder / config["classifier"]["labels"].as<std::string>();
     settings.yolo_file = settings.model_folder / config["detector"]["hef"].as<std::string>();
     settings.label_file = settings.model_folder / config["detector"]["hef_labels"].as<std::string>("yolo/classes.txt");
 

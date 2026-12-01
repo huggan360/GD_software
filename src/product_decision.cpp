@@ -13,7 +13,7 @@ Json top_three(std::vector<float> scores, const std::vector<std::string>& names)
     return result;
 }
 
-// Bestämmer produktnamnet för hela objektspåret. YOLO hittar bara "product", så det är ViT som bestämmer:
+// Bestämmer produktnamnet för hela objektspåret. YOLO hittar bara "product", så det är Next-ViT som bestämmer:
 // spårets enda bild klassificeras och kategorin med högst poäng blir produktens namn.
 void decide_product(ProductTrack& track, VitClassifier& vit, float minimum_score) {
     std::vector<float> scores = vit.classify(track.photos.front().image, track.features); //------------------TILL VIT------------------------------
@@ -25,8 +25,8 @@ void decide_product(ProductTrack& track, VitClassifier& vit, float minimum_score
     if (top[0]["confidence"].get<float>() >= minimum_score) track.details["category"] = top[0]["category"];
 }
 
-// Kontinuerlig inlärning med ett visuellt minne: ViT tränas aldrig om. Varje rättelse sparas som
-// bildens embedding (384 tal från ViT, före klassificeringslagret) tillsammans med rätt namn.
+// Kontinuerlig inlärning med ett visuellt minne: Next-ViT tränas aldrig om. Varje rättelse sparas som
+// bildens embedding (1024 tal från Next-ViT, före klassificeringslagret) tillsammans med rätt namn.
 // En ny bild jämförs med alla sparade embeddings (närmaste granne) och liknar den en rättelse
 // tillräckligt mycket får produkten rättelsens namn.
 // Embeddings har längden 1, så summan av produkterna är cosinuslikheten.

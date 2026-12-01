@@ -25,26 +25,10 @@ add_library(gd_bytetrack STATIC ${bytetrack_SOURCE_DIR}/src/BYTETracker.cpp ${by
 target_include_directories(gd_bytetrack PUBLIC ${bytetrack_SOURCE_DIR}/include)
 target_link_libraries(gd_bytetrack PUBLIC Eigen3::Eigen)
 
-set(TORCH_ROOT "" CACHE PATH "LibTorch directory containing include/ and lib/")
-find_path(TORCH_INCLUDE torch/script.h HINTS ${TORCH_ROOT}/include REQUIRED)
-find_library(TORCH_CPU torch_cpu HINTS ${TORCH_ROOT}/lib REQUIRED)
-find_library(TORCH_C10 c10 HINTS ${TORCH_ROOT}/lib REQUIRED)
-set(TORCH_CXX11_ABI 1 CACHE STRING "Use the ABI of your LibTorch build")
 add_executable(gd_classifier src/main.cpp src/pipeline.cpp src/yolo_classifier.cpp src/vit_classifier.cpp src/tracker.cpp src/image_processing.cpp src/image_selection.cpp src/product_decision.cpp src/timing.cpp)
-target_include_directories(gd_classifier SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS} ${TORCH_INCLUDE} ${TORCH_INCLUDE}/torch/csrc/api/include)
-target_compile_definitions(gd_classifier PRIVATE _GLIBCXX_USE_CXX11_ABI=${TORCH_CXX11_ABI})
-target_link_libraries(gd_classifier PRIVATE gd_bytetrack nlohmann_json::nlohmann_json yaml-cpp::yaml-cpp ${OpenCV_LIBS} ${TORCH_CPU} ${TORCH_C10})
+target_include_directories(gd_classifier SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(gd_classifier PRIVATE gd_bytetrack nlohmann_json::nlohmann_json yaml-cpp::yaml-cpp ${OpenCV_LIBS})
 target_compile_options(gd_classifier PRIVATE -Wall -Wextra)
-get_filename_component(TORCH_LIBRARY_DIR ${TORCH_CPU} DIRECTORY)
-set_target_properties(gd_classifier PROPERTIES BUILD_RPATH "${TORCH_LIBRARY_DIR}")
-
-# OpenBLAS i build/lib används för modellens matrisberäkningar.
-find_library(OPENBLAS_LIBRARY NAMES libblas.so.3 PATHS "${CMAKE_BINARY_DIR}/lib" NO_DEFAULT_PATH)
-if(OPENBLAS_LIBRARY)
-    target_link_libraries(gd_classifier PRIVATE "-Wl,--no-as-needed" "${OPENBLAS_LIBRARY}" "${CMAKE_BINARY_DIR}/lib/liblapack.so.3" "-Wl,--as-needed")
-    set_target_properties(gd_classifier PROPERTIES BUILD_RPATH "$ORIGIN/lib;${TORCH_LIBRARY_DIR}")
-endif()
-
 find_path(HAILO_INCLUDE hailo/hailort.hpp REQUIRED)
 find_library(HAILO_LIBRARY hailort REQUIRED)
 target_include_directories(gd_classifier SYSTEM PRIVATE ${HAILO_INCLUDE})

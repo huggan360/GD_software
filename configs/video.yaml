@@ -8,7 +8,10 @@ detector:
   max_detections: 100
   excluded_labels: [person, refrigerator]
 classifier:
-  checkpoint: vit/vit.pth  # Exporteras med compile/export_vit.py. Klassnamnen ligger i filen, modellen ger poäng och embedding.
+  # Next-ViT-Small på Hailo-8, från GD_vision (main_next.py, compile/onnx_next.py, compile/hailo_next.py).
+  # Modellen ger kategoripoäng och bildens embedding. classes.txt: en kategori per rad i modellens ordning.
+  hef: vit/nextvit_small.hef
+  labels: vit/classes.txt
   confidence: 0.0
 tracking:
   max_gap_seconds: 1.0
@@ -18,7 +21,8 @@ learning:
   # På: varje klassificerat spår får sin ViT-bild (photo-ID.jpg bredvid resultatet) och bildens
   # embedding (features) i resultatet, och minnet nedan används. Av: inget av detta.
   enabled: true
-  # Rättelser som programmet ska komma ihåg: [{"name": "...", "features": [384 tal]}, ...]
+  # Rättelser som programmet ska komma ihåg: [{"name": "...", "features": [embedding från Next-ViT]}, ...]
+  # Rättelser med en embedding från en annan modell (annan längd) hoppas över.
   # Filen fylls på utifrån och får saknas. Sökvägen är relativ till models_directory.
   memory: memory/memory.json
   similarity: 0.70  # Minsta cosinuslikhet för att minnets namn ska användas (på Pi-spår var minnet rätt i 11 av 11 fall över 0.70).

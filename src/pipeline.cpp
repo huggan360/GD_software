@@ -52,7 +52,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     //-------------------
 
     stage_start = Clock::now();
-    YoloClassifier yolo(settings);
+    auto yolo = std::make_unique<YoloClassifier>(settings);
     timings.add("yolo_load", stage_start);
     stage_start = Clock::now();
     Tracker tracker(fps, tracking, cv::Size(width, height));
@@ -76,7 +76,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 //-------------------
 
         // Fyll bara de lediga platserna. En full kö väntar; den kastar aldrig bort bildrutor.
-        while (!video_finished && int(frames.size()) < yolo.queue_size) {
+        while (!video_finished && int(frames.size()) < yolo->queue_size) {
             auto frame_start = Clock::now();
             bool has_frame = video.read(frame);
             if (!has_frame) { timings.add("video_eof", frame_start); video_finished = true; break; }
@@ -85,7 +85,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
             cv::Mat rgb;
             cv::cvtColor(frame(cv::Rect(0, 0, visible_width, height)), rgb, cv::COLOR_BGR2RGB);
             timings.add("frame_prepare", stage_start);
-            yolo.send(rgb); //till YOLO; Hailo fortsätter medan vi arbetar vidare
+            yolo->send(rgb); //till YOLO; Hailo fortsätter medan vi arbetar vidare
             frames.push_back({frame_number++ / fps, std::move(rgb), frame_start});
         }
         if (frames.empty()) break;
@@ -98,7 +98,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         VideoFrame current = std::move(frames.front());
         frames.pop_front();
         const cv::Mat& rgb = current.rgb;
-        std::vector<Detection> boxes = yolo.receive();
+        std::vector<Detection> boxes = yolo->receive();
         double time = current.time;
         std::vector<TrackedObject> objects = tracker.update(boxes, time);
 
@@ -114,6 +114,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     }
 
     timings.add("frames_wall", frames_start);
+    yolo.reset(); // Videon är klar: YOLO släpper Hailo så att Next-ViT kan använda den.
     Json tracks = Json::array(), movements = Json::array();
 
 
@@ -121,7 +122,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 // Steg H: Bedöm objektens rörelse och passager mellan zonerna
 //-------------------
 
-// Äger ViT-modellen och laddar den först när ett objekt behöver klassificeras.
+// Next-ViT laddas på Hailo först när ett objekt behöver klassificeras.
     std::unique_ptr<VitClassifier> vit;
     for (auto& item : products) {
         ProductTrack& product = item.second;
@@ -134,13 +135,13 @@ Json process_video(const RunOptions& options, const Settings& settings) {
 
 
                 //-------------------
-                // Steg I: Klassificera produktbilderna och bestäm produktnamnet
+                // Steg I: Klassificera produktbilden med Next-ViT och bestäm produktnamnet
                 //-------------------
 
 
                 if (!vit) {
                     stage_start = Clock::now();
-                    vit = std::make_unique<VitClassifier>(settings.vit_file);
+                    vit = std::make_unique<VitClassifier>(settings);
                     timings.add("vit_load", stage_start);
                 }
 
