@@ -5,12 +5,12 @@
 
 //----------------------------------------
 // Välj produktbilder till ViT
-// Normalt tar vi ut 5 bildrutor från hela tracket och då vill vi ha bilder från lite olika ställen men som också har bra kvalite och det är detta vi försöker åstadkomma här
+// Vi tar ut de skarpaste bildrutorna (antal = classifier.photos_per_track i video.yaml) från hela tracket och då vill vi ha bilder från lite olika ställen men som också har bra kvalite och det är detta vi försöker åstadkomma här
 // bilden får max vara 512px för att vit inte ska gå för långsamt (men kan undersöka detta vidare såklart)
 //----------------------------------------
 
 
-bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time) {
+bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time, int max_photos) {
     auto stage_start = Clock::now();
 
     int left = std::clamp(int(std::floor(box.x)), 0, image.cols); //floor och ceil avrundar olika
@@ -44,8 +44,8 @@ bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rec
 
     stage_start = Clock::now();
 
-    // Om vi redan sparat 5 så kollar vi om den har bättre kvalitet
-    if (track.photos.size() >= 5) {
+    // Om vi redan sparat max_photos bilder (classifier.photos_per_track i video.yaml) så kollar vi om den nya har bättre kvalitet
+    if (int(track.photos.size()) >= max_photos) {
         int worst = 0;
         for (int i = 1; i < int(track.photos.size()); ++i) {
             if (track.photos[i].quality < track.photos[worst].quality) worst = i;

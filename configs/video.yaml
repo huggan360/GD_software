@@ -4,13 +4,14 @@ models_directory: ..
 detector:
   hef: yolo/yolo.hef
   hef_labels: yolo/classes.txt
-  confidence: 0.15
+  confidence: 0.10  # Run 3 (färre falsklarm). Svaga detektioner 0.10-0.25 håller bara igång befintliga spår; nya spår kräver 0.25.
   max_detections: 100
   excluded_labels: [person, refrigerator]
 classifier:
   checkpoint: vit/vit.pth  # Exported by GD_vision/compile/export.py; labels are inside.
   confidence: 0.0
   vit_weight: 0.7
+  photos_per_track: 1  # Antal skarpaste bilder per spår som ViT klassificerar. Färre = snabbare (ca 0,9 s per bild på Pi:n).
 tracking:
   max_gap_seconds: 1.0
   minimum_movement: 0.03

@@ -24,6 +24,8 @@ Json process_video(const RunOptions& options, const Settings& settings) {
     double offset = request.value("offset_seconds", 0.0);
 
     YAML::Node config = settings.values, tracking = config["tracking"];
+    // Hur många bilder per spår som sparas till ViT (classifier.photos_per_track). Saknas inställningen används 5 som förut.
+    int photos_per_track = std::max(1, config["classifier"]["photos_per_track"].as<int>(5));
 
 
 //-------------------
@@ -102,7 +104,7 @@ Json process_video(const RunOptions& options, const Settings& settings) {
         for (const TrackedObject& object : objects) {
             ProductTrack& product = products[object.id];
             // Koppla YOLO-poängen till bilden bara om den sparades.
-            if (keep_product_photo(product, rgb, object.box, time)) product.photos.back().yolo_scores = object.yolo_scores;
+            if (keep_product_photo(product, rgb, object.box, time, photos_per_track)) product.photos.back().yolo_scores = object.yolo_scores;
         }
 
         timings.add("frame_latency", current.started);

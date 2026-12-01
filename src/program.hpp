@@ -24,7 +24,7 @@ using Clock = std::chrono::steady_clock;
 
 // Hela höjden: högerområdet ignoreras, gränszonen direkt till vänster räknas som inne.
 const int IGNORE_RIGHT_PIXELS = 450;
-const int BORDER_ZONE_PIXELS = 100;
+const int BORDER_ZONE_PIXELS = 250;
 
 
 // En tidsmätning i millisekunder, samlad över alla anrop till samma steg.
@@ -175,7 +175,7 @@ void save_yolo_predictions(ProductTrack& track, const std::vector<std::string>& 
 
 void decide_product(ProductTrack& track, VitClassifier& vit, const std::vector<int>& class_order, float vit_weight, float minimum_score);
 
-bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time);
+bool keep_product_photo(ProductTrack& track, const cv::Mat& image, const cv::Rect2f& box, double time, int max_photos);
 
 Json product_result(const ProductTrack& track);
 
