@@ -56,5 +56,12 @@ Json product_result(const ProductTrack& track) {
     result["time"] = observation.time;
     result["box"] = {box.x,box.y,box.x + box.width,box.y + box.height};
 
+    // Spårets väg: rutan i varje bildruta där spårningen följde produkten (andel av bildens bredd och höjd, tid i sekunder).
+    Json observations = Json::array();
+    for (const Observation& row : track.observations) {
+        observations.push_back({{"time", row.time}, {"box", {row.box.x, row.box.y, row.box.x + row.box.width, row.box.y + row.box.height}}});
+    }
+    result["observations"] = observations;
+
     return result;
 }
